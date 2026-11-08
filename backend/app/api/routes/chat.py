@@ -725,7 +725,13 @@ async def chat_stream(
                     try:
                         status_steps.append(json.loads(step_str[len("data:"):].strip()))
                     except Exception:
-                        pass
+                        pass               
+                    _update_message(
+                        db,
+                        assistant_message,
+                        assistant_content,
+                        citations={"status_steps": status_steps},
+                    )
                     yield step_str
 
                 elif etype == "llm_token":

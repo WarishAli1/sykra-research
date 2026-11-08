@@ -273,6 +273,7 @@ export function ChatPanel({
         break;
 
       case "generation":
+        updateTurn(turnId, { messageId: event.message_id });
         watchGeneration(event.chat_id, event.message_id, (snapshot) => {
           updateTurn(turnId, {
             text: snapshot.content,
@@ -860,6 +861,17 @@ export function ChatPanel({
                 turn={t}
                 sessionId={sessionId}
                 onOpenGraph={onOpenGraph}
+                onTransferToReport={
+                  context === "research" ? async () => {
+                    const messageId = t.messageId ?? t.id;
+                    try {
+                      const res = await api.reportFromChat({ session_id: sessionId, message_id: messageId });
+                      router.push(`/app/s/${sessionId}/report?report=${res.message_id}`);
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : "Could not send this answer to Report.");
+                    }
+                  } : undefined
+                }
                 onRegenerate={async () => {
                   if (isGenerating) return;
                   setError(null);

@@ -26,7 +26,7 @@ from app.api.routes import (
     diagrams,
 )
 from app.config import settings
-from app.db.database import create_tables, SessionLocal
+from app.db.database import SessionLocal
 from app.db.models import Message
 from sqlalchemy import update
 from app.auth import get_current_user
@@ -47,7 +47,6 @@ Path("exports").mkdir(exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    create_tables()
     with SessionLocal() as db:
         db.execute(update(Message).where(Message.status.in_({"streaming", "generating"})).values(status="interrupted"))
         db.commit()

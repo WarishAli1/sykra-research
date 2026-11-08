@@ -7,8 +7,8 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import katex from "katex";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
-import { ArrowRight, ArrowUp, Download, Loader2, Paperclip, SquarePen, Square, X, History, Trash2, PanelRight, Check, FileText } from "lucide-react";
-import { api, ApiError } from "@/lib/api";
+import { ArrowRight, ArrowUp, Download, Loader2, Paperclip, SquarePen, Square, History, Trash2, PanelRight, Check } from "lucide-react";
+import { api, ApiError, ApiAbortError } from "@/lib/api";
 import type {
   EvidenceMode, ReportPrepareResponse, ReportRecord, ReportStreamEvent, RefineSection,
   ReportStructureDraft, ReportRunResult, StatusStep, ReportArtifact, ReportListItem, RefineStatus
@@ -20,6 +20,8 @@ import { UploadMenu } from "@/components/UploadMenu";
 import { ResearchSteps } from "@/components/ResearchSteps";
 import { ReportToolbar } from "@/components/report/ReportToolBar";
 import { RichField } from "@/components/report/RichField";
+import { useLatest } from "@/lib/useLatest";
+import { useReportSync, capsOf, toExportBlocks, KIND_RENDERERS, type Pending, type ExportBlock, type KindRegistry } from "@/components/report/ReportDoc";
 import {
   bodyExtensions, DOCX_STYLE, editorMarkdown, escHtml, hasFormatting, headingHtml, loadHtml,
   styleParagraphs, type ActiveField,
@@ -28,13 +30,23 @@ const PdfViewer = dynamic(
   () => import("@/components/PdfViewer").then((m) => m.PdfViewer),
   { ssr: false }
 );
-
-type SheetSection = { section_id: string; title: string; titleHtml?: string; markdown: string; html?: string; final: boolean };
+const syncUrl = (messageId: string | null) => {
+  const url = messageId
+    ? `${window.location.pathname}?report=${encodeURIComponent(messageId)}`
+    : window.location.pathname;
+  window.history.replaceState(null, "", url);
+};
+type SheetSection = { section_id: string; kind?: string; title: string; titleHtml?: string; markdown: string; html?: string; final: boolean };
 type Attached = {
   id: string; name: string; kind: "data" | "guideline"; text?: string; url?: string;
   status: "uploading" | "processing" | "done" | "error"; progress?: string; sent?: boolean;
 }; 
 type Msg = { role: "user" | "assistant"; text: string; status?: "working" | RefineStatus; sections?: RefineSection[] };
+const chatFromLog = (log: ReportArtifact["refine_log"]): Msg[] =>
+  (log ?? []).flatMap((t) => [
+    { role: "user" as const, text: t.instruction },
+    { role: "assistant" as const, text: t.summary, status: t.status, sections: t.changed },
+  ]);
 
 const BRIEF_MAX_HEIGHT = 180;
 const GUIDE_NAME_RE = /guideline|template|format|structure|instruction|outline/i;
@@ -58,6 +70,7 @@ const cleanMd = (md: string) => md.replace(/\[ev_[a-z]+_\d+\]\s?/gi, "");
 const linkCitations = (md: string) =>
   cleanMd(md).replace(/<u>([\s\S]*?)<\/u>/g, "[$1](#rp-u)").replace(/\[(\d{1,3})\](?![(:])/g, "[[$1]](#rp-ref-$1)");
 const stripU = (md: string) => md.replace(/<\/?u>/g, "");
+const mdHeading = (t: string) => (t.trim() ? `## ${t}\n\n` : "");
 const mdComponents: Components = {
   a({ href, children }) {
     if (href === "#rp-u") return <u>{children}</u>;
@@ -83,25 +96,33 @@ const renderStored = (html: string) =>
         d != null ? texHtml(d, true) : i != null ? texHtml(i, false)
         : `<span class="cite"><a href="#rp-ref-${n}">[${n}]</a></span>`) + "<");
 
-function SectionEditor({ initial, initialHtml, onSave, onCancel, onActivate, onRelease }: {
-  initial: string; initialHtml?: string; onSave: (md: string, html: string) => void; onCancel: () => void;
+function SectionEditor({ initial, initialHtml, onChange, onDone, onActivate, onRelease }: {
+  initial: string; initialHtml?: string;
+  onChange: (md: string, html: string) => void;
+  onDone: () => void;
   onActivate: (a: ActiveField) => void; onRelease: (e: Editor) => void;
 }) {
+  const extensions = useMemo(() => bodyExtensions(), []);
+  const cb = useLatest(onChange);
   const editor = useEditor({
     immediatelyRender: false, autofocus: "end",
     content: initialHtml ? "" : initial,
-    extensions: bodyExtensions(),
+    extensions,
     onCreate: ({ editor: ed }) => { if (initialHtml) { loadHtml(ed, initialHtml); ed.commands.focus("end"); } },
+    onUpdate: ({ editor: ed }) => {
+      if (!ed.isFocused) return;
+      const html = ed.getHTML();
+      cb.current(editorMarkdown(ed), hasFormatting(html) ? html : "");
+    },
   });
   useEffect(() => {
     if (!editor) return;
     onActivate({ editor, kind: "body" });
     return () => onRelease(editor);
   }, [editor]);
-  const save = () => { if (editor) onSave(editorMarkdown(editor), editor.getHTML()); };
   return (
-    <div onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) save(); }}
-      onKeyDown={(e) => e.key === "Escape" && onCancel()}
+    <div onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) onDone(); }}
+      onKeyDown={(e) => e.key === "Escape" && onDone()}
       className="rounded-sm outline outline-1 outline-indigo/40">
       <EditorContent editor={editor} />
     </div>
@@ -147,6 +168,7 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   const [sheet, setSheet] = useState<SheetSection[]>([]);
   const [title, setTitle] = useState("");
   const [titleHtml, setTitleHtml] = useState("");
+  const [kinds, setKinds] = useState<KindRegistry>({});
   const [result, setResult] = useState<ReportRunResult | null>(null);
   const [meta, setMeta] = useState<{ chatId: string; messageId: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -155,7 +177,7 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   const [filename, setFilename] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [active, setActive] = useState<ActiveField | null>(null);
-  const [, redraw] = useState(0);
+  const versionRef = useRef<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [reports, setReports] = useState<ReportListItem[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -165,13 +187,6 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   const refineFileRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    const ed = active?.editor;
-    if (!ed) return;
-    const h = () => redraw((n) => n + 1);
-    ed.on("transaction", h);
-    return () => { ed.off("transaction", h); };
-  }, [active]);
   const activate = useCallback((a: ActiveField) => setActive(a), []);
   const release = useCallback((ed: Editor) => setActive((a) => (a?.editor === ed ? null : a)), []);
 
@@ -189,7 +204,17 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   const refreshReports = useCallback(() => {
     api.reportList(sessionId).then(setReports).catch(() => setReports([]));
   }, [sessionId]);
-
+  const refreshReportsUntilSettled = useCallback((chatId: string, tries = 6, delay = 700) => {
+    const step = async (n: number): Promise<void> => {
+      await new Promise((r) => setTimeout(r, delay));
+      const list = await api.reportList(sessionId).catch(() => [] as ReportListItem[]);
+      setReports(list);
+      const item = list.find((r) => r.chat_id === chatId);
+      if (!item || item.status === "paused" || item.status === "completed" || item.status === "failed") return;
+      if (n > 1) await step(n - 1);
+    };
+    void step(tries);
+  }, [sessionId]);
   useEffect(() => { refreshReports(); }, [refreshReports]);
 
   const patchFile = (id: string, patch: Partial<Attached>) =>
@@ -279,16 +304,20 @@ export function ReportView({ sessionId }: { sessionId: string }) {
           });
         } else if (ev.type === "result" && "sections" in ev.payload) {
           const r = ev.payload as ReportRunResult;
-          setResult(r); setTitle(r.title); setMeta({ chatId: r.chat_id, messageId: r.message_id });
+          setResult(r); setTitle(r.title); setKinds(r.kinds ?? {}); 
+          setMeta({ chatId: r.chat_id, messageId: r.message_id });
+          versionRef.current = r.version;
+          syncUrl(r.message_id)
           setFiles((p) => p.map((f) => ({ ...f, sent: true })));
           setTitleHtml(r.title_html ?? "");
-          setSheet(r.sections.map((s) => ({ section_id: s.section_id, title: s.title, titleHtml: s.title_html ?? undefined, markdown: s.content, html: s.html ?? undefined, final: true })));
+          setSheet(r.sections.map((s) => ({ section_id: s.section_id, kind: s.kind, title: s.title, titleHtml: s.title_html ?? undefined, markdown: s.content, html: s.html ?? undefined, final: true })));
         } else if (ev.type === "filename") setFilename(ev.filename);
         else if (ev.type === "error") setError(ev.message);
       }, controller.signal);
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 0)) setError(e instanceof ApiError ? e.message : "Report generation failed.");
-    } finally { setRunning(false); abortRef.current = null; requestIdRef.current = null; refreshReports(); }
+        if (!(e instanceof ApiAbortError) && !(e instanceof ApiError && e.status === 0))
+          setError(e instanceof ApiError ? e.message : "Report generation failed.");
+      } finally { setRunning(false); abortRef.current = null; requestIdRef.current = null; refreshReports(); }
   }, [query, sessionId, evidenceMode, title, guidelineText, refreshReports]);
 
   async function resumePaused(item: ReportListItem) {
@@ -328,10 +357,48 @@ export function ReportView({ sessionId }: { sessionId: string }) {
     if (p) void startRun(p.structure, records, p.path);
   }
 
+  const applyPending = useCallback((p: Pending) => {
+    const t = p.title;
+    if (t !== undefined) {
+      setTitle(t); setTitleHtml(p.title_html ?? "");
+      setResult((r) => (r ? { ...r, title: t, title_html: p.title_html || null } : r));
+    }
+    if (!p.sections.size) return;
+    setSheet((prev) => prev.map((s) => {
+      const x = p.sections.get(s.section_id);
+      if (!x) return s;
+      return {
+        ...s,
+        ...(x.title !== undefined ? { title: x.title, titleHtml: x.title_html || undefined } : {}),
+        ...(x.content !== undefined ? { markdown: x.content, html: x.html || undefined } : {}),
+      };
+    }));
+    setResult((r) => r ? { ...r, sections: r.sections.map((s) => {
+      const x = p.sections.get(s.section_id);
+      if (!x) return s;
+      return {
+        ...s,
+        ...(x.title !== undefined ? { title: x.title, title_html: x.title_html || null } : {}),
+        ...(x.content !== undefined ? { content: x.content, html: x.html || null } : {}),
+      };
+    }) } : r);
+  }, []);
+
+  const sync = useReportSync({
+    target: meta,
+    versionRef,
+    apply: applyPending,
+    onConflict: (m) => { setError(m); if (meta) void openReportById(meta.messageId); },
+    onError: setError,
+  });
+  const flushSync = () => void sync.flush();
+
   function resetDoc() {
+    void sync.flush();
+    setKinds({});
     files.forEach((f) => f.url && URL.revokeObjectURL(f.url)); setPdf(null);
     setStarted(false); setSheet([]); setResult(null); setChat([]); setFiles([]);
-    setHasUpload(false); setTitle(""); setTitleHtml(""); setMeta(null); setEditing(null); setSteps([]);
+    setHasUpload(false); setTitle(""); setTitleHtml(""); setMeta(null); syncUrl(null); setEditing(null); setSteps([]);
     setConfirmDeleteId(null); setError(null);
   }
   const goNew = () => { resetDoc(); setPage("new"); };
@@ -340,31 +407,47 @@ export function ReportView({ sessionId }: { sessionId: string }) {
     resetDoc(); setPage("history"); refreshReports();
   };
 
-  async function openReport(item: ReportListItem) {
+  const applyOpenedReport = useCallback((latest: { chat_id: string; message_id: string; artifact: ReportArtifact; created_at: string; status_steps?: StatusStep[] }) => {
+    const a: ReportArtifact = latest.artifact;
+    setTitle(a.title); setTitleHtml(a.title_html ?? "");
+    setSheet(a.sections.map((s) => ({ section_id: s.section_id, kind: s.kind, title: s.title, titleHtml: s.title_html ?? undefined, markdown: s.content, html: s.html ?? undefined, final: true })));
+    setResult({
+      turn_id: "", chat_id: latest.chat_id, message_id: latest.message_id, title: a.title, title_html: a.title_html ?? null,
+      answer: "", references: a.references, sections: a.sections, papers: [],
+    });
+    setMeta({ chatId: latest.chat_id, messageId: latest.message_id });
+    versionRef.current = a.version;
+    setSteps(latest.status_steps ?? []); setChat(chatFromLog(a.refine_log)); setFilename(null);
+    setKinds(a.kinds ?? {});
+    setStarted(true); setPage("new");
+  }, []);
+  async function openReportById(messageId: string) {
     if (running || refining) return;
+    await sync.flush();
     setError(null); setEditing(null);
     try {
-      const latest = await api.reportGet(sessionId, item.message_id);
-      const a: ReportArtifact = latest.artifact;
-      setTitle(a.title); setTitleHtml(a.title_html ?? "");
-      setSheet(a.sections.map((s) => ({ section_id: s.section_id, title: s.title, titleHtml: s.title_html ?? undefined, markdown: s.content, html: s.html ?? undefined, final: true })));
-      setResult({
-        turn_id: "", chat_id: latest.chat_id, message_id: latest.message_id, title: a.title, title_html: a.title_html ?? null,
-        answer: "", references: a.references, sections: a.sections, papers: [],
-      });
-      setMeta({ chatId: latest.chat_id, messageId: latest.message_id });
-      setSteps(latest.status_steps ?? []); setChat(chatFromLog(a.refine_log)); setFilename(null);
-      setStarted(true);
+      const latest = await api.reportGet(sessionId, messageId);
+      applyOpenedReport(latest);
+      syncUrl(messageId);
     } catch (e) { setError(e instanceof ApiError ? e.message : "Could not open the report."); }
   }
-
+  const openReport = (item: ReportListItem) => void openReportById(item.message_id);
+  useEffect(() => {
+    const mid = new URLSearchParams(window.location.search).get("report");
+    if (!mid) return;
+    let live = true;
+    api.reportGet(sessionId, mid)
+      .then((latest) => { if (live) { applyOpenedReport(latest); syncUrl(mid); } })
+      .catch((e) => { if (live) setError(e instanceof ApiError ? e.message : "Could not open the report."); });
+    return () => { live = false; };
+  }, [sessionId, applyOpenedReport]);
   async function deleteReport(item: ReportListItem) {
     setConfirmDeleteId(null);
     try {
       await api.reportDelete(sessionId, item.chat_id);
       setReports((p) => p.filter((r) => r.message_id !== item.message_id));
       if (meta?.messageId === item.message_id) {
-        setStarted(false); setSheet([]); setResult(null); setMeta(null);
+        setStarted(false); setSheet([]); setResult(null); setMeta(null); syncUrl(null);
         setChat([]); setTitle(""); setTitleHtml(""); setEditing(null);
       }
     } catch (e) { setError(e instanceof ApiError ? e.message : "Could not delete the report."); }
@@ -393,40 +476,11 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   function handleStop() {
     if (requestIdRef.current) api.cancelStream(requestIdRef.current).catch(() => {});
     abortRef.current?.abort();
+    if (meta) refreshReportsUntilSettled(meta.chatId);
   }
 
-  async function saveSection(id: string, md: string, rawHtml: string) {
-    setEditing(null);
-    const cur = sheet.find((s) => s.section_id === id);
-    const html = hasFormatting(rawHtml) ? rawHtml : "";
-    if (!meta || !cur || (cur.markdown === md && (cur.html ?? "") === html)) return;
-    try {
-      await api.reportPatchSections({ chat_id: meta.chatId, message_id: meta.messageId, sections: [{ section_id: id, content: md, html }] });
-      setSheet((p) => p.map((s) => s.section_id === id ? { ...s, markdown: md, html: html || undefined } : s));
-      setResult((r) => r ? { ...r, sections: r.sections.map((s) => s.section_id === id ? { ...s, content: md, html: html || null } : s) } : r);
-    } catch (e) { setError(e instanceof ApiError ? e.message : "Could not save the edit."); }
-  }
-
-  async function saveTitle(t: string, h: string) {
-    setTitle(t); setTitleHtml(h);
-    setResult((r) => (r ? { ...r, title: t, title_html: h || null } : r));
-    if (!meta) return;
-    try { await api.reportPatchSections({ chat_id: meta.chatId, message_id: meta.messageId, sections: [], title: t, title_html: h }); }
-    catch (e) { setError(e instanceof ApiError ? e.message : "Could not save the title."); }
-  }
-  async function saveSectionTitle(id: string, t: string, h: string) {
-    setSheet((p) => p.map((s) => (s.section_id === id ? { ...s, title: t, titleHtml: h || undefined } : s)));
-    setResult((r) => (r ? { ...r, sections: r.sections.map((s) => (s.section_id === id ? { ...s, title: t, title_html: h || null } : s)) } : r));
-    if (!meta) return;
-    try { await api.reportPatchSections({ chat_id: meta.chatId, message_id: meta.messageId, sections: [{ section_id: id, title: t, title_html: h }] }); }
-    catch (e) { setError(e instanceof ApiError ? e.message : "Could not save the heading."); }
-  }
-
-  const chatFromLog = (log: ReportArtifact["refine_log"]): Msg[] =>
-    (log ?? []).flatMap((t) => [
-      { role: "user" as const, text: t.instruction },
-      { role: "assistant" as const, text: t.summary, status: t.status, sections: t.changed },
-    ]);
+  const locked = running || refining;
+  const finishEdit = () => { setEditing(null); void sync.flush(); };
 
   const [flashIds, setFlashIds] = useState<string[]>([]);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -440,6 +494,7 @@ export function ReportView({ sessionId }: { sessionId: string }) {
     const pending = files.filter((f) => !f.sent && f.status === "done");
     const instruction = chatInput.trim() || (pending.length ? "Use the attached file(s) to improve the report." : "");
     if (!instruction || !meta || refining || running || busyUpload) return;
+    await sync.flush();
     const paused = reports.find((report) => report.chat_id === meta.chatId && report.status === "paused");
     if (paused && /^(continue|complete|finish|resume)\b/i.test(instruction.trim())) {
       setChatInput("");
@@ -472,11 +527,23 @@ export function ReportView({ sessionId }: { sessionId: string }) {
             jumpToSection(ev.section_id);
           } else if (ev.type === "report_structure") {
             const order = new Map(ev.sections.map((s, i) => [s.section_id, i] as const));
+            const kindOf = new Map(ev.sections.map((s) => [s.section_id, s.kind] as const));
             const arrange = <T extends { section_id: string }>(a: T[]) =>
               a.filter((s) => order.has(s.section_id)).sort((x, y) => order.get(x.section_id)! - order.get(y.section_id)!);
-            setSheet(arrange);
-            setResult((r) => r ? { ...r, sections: arrange(r.sections) } : r);
-          } else if (ev.type === "refine_done") settle({ text: ev.summary, status: ev.status, sections: ev.changed });
+            setSheet((p) => {
+              const have = new Set(p.map((x) => x.section_id));
+              const added = ev.sections.filter((x) => !have.has(x.section_id))
+                .map((x) => ({ section_id: x.section_id, kind: x.kind, title: x.title, markdown: "", final: true }));
+              return arrange([...p, ...added]).map((s) => (s.kind ? s : { ...s, kind: kindOf.get(s.section_id) }));
+            });
+            setResult((r) => {
+              if (!r) return r;
+              const have = new Set(r.sections.map((x) => x.section_id));
+              const added = ev.sections.filter((x) => !have.has(x.section_id))
+                .map((x) => ({ section_id: x.section_id, title: x.title, content: "" }));
+              return { ...r, sections: arrange([...r.sections, ...added]) };
+            });
+          } else if (ev.type === "refine_done") { if (ev.version != null) versionRef.current = ev.version; settle({ text: ev.summary, status: ev.status, sections: ev.changed }); }
           else if (ev.type === "error") settle({ text: ev.message, status: "failed" });
         }, c.signal);
     } catch (e) {
@@ -490,14 +557,12 @@ export function ReportView({ sessionId }: { sessionId: string }) {
     }
   }
 
-  const refText = (r: ReportRunResult["references"][number]) => {
-    const au = r.authors?.length ? r.authors.slice(0, 3).join(", ") + (r.authors.length > 3 ? " et al." : "") : "";
-    const yr = r.published ? ` (${String(r.published).slice(0, 4)})` : "";
-    return { head: `[${r.id}] ${au}${yr}${au || yr ? ". " : ""}${r.title}.`, link: r.link };
-  };
-  const buildMarkdown = () =>
-    `# ${title}\n\n` + sheet.map((s) => `## ${s.title}\n\n${cleanMd(s.markdown)}`).join("\n\n") +
-    (result?.references.length ? `\n\n## References\n\n` + result.references.map((r) => { const t = refText(r); return `${t.head} ${t.link}  `; }).join("\n") : "");
+  const refs = useMemo(() => result?.references ?? [], [result?.references]);
+  const ctx = useMemo(() => ({ refs }), [refs]);
+  const blocks = useMemo(() => toExportBlocks(sheet, ctx, kinds), [sheet, ctx, kinds]);
+  const latest = useLatest({ title, titleHtml, blocks, filename });
+  const blocksMarkdown = (t: string, bs: ExportBlock[]) =>
+    (t.trim() ? `# ${t}\n\n` : "") + bs.map((b) => mdHeading(b.title) + cleanMd(b.markdown)).join("\n\n");
   const download = (blob: Blob, name: string) => {
     const url = URL.createObjectURL(blob); const a = document.createElement("a");
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
@@ -505,34 +570,36 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   async function exportAs(kind: "pdf" | "docx" | "md") {
     setMenu(false);
     if (!result) return;
-    const base = filename ?? title ?? "report";
-    if (kind === "md") return download(new Blob([buildMarkdown()], { type: "text/markdown" }), `${base}.md`);
+    await sync.flush();
+    await new Promise((r) => setTimeout(r, 0));   // let flushed edits commit to state
+    const { title: t, titleHtml: th, blocks: bs, filename: fn } = latest.current;
+    const base = fn ?? (t.trim() || "report");
+    if (kind === "md") return download(new Blob([blocksMarkdown(t, bs)], { type: "text/markdown" }), `${base}.md`);
     if (kind === "pdf") {
-      const answer = `# ${title}\n\n` + sheet.map((s) => `## ${s.title}\n\n${stripU(cleanMd(s.markdown))}`).join("\n\n");
+      const answer = (t.trim() ? `# ${t}\n\n` : "") +
+        bs.map((b) => `${mdHeading(b.title)}${stripU(cleanMd(b.markdown))}`).join("\n\n");
       return download(await api.exportPdf({
-        session_id: sessionId, format: "standard", answer, references: result.references, title,
-        title_html: titleHtml || null,
-        sections: sheet.map((s) => ({
-          title: s.title, title_html: s.titleHtml ?? null,
-          html: s.html ? cleanMd(s.html) : null, markdown: stripU(cleanMd(s.markdown)),
+        session_id: sessionId, format: "standard", answer, references: [], title: t,
+        title_html: th || null,
+        sections: bs.map((b) => ({
+          title: b.title, title_html: b.titleHtml ?? null,
+          html: b.html ? cleanMd(b.html) : null, markdown: stripU(cleanMd(b.markdown)),
         })),
       }), `${base}.pdf`);
     }
     const { default: HTMLtoDOCX } = await import("html-to-docx");
     const { marked } = await import("marked");
     const brk = '<div style="page-break-after: always"></div>';
-    const parts: string[] = [headingHtml("h1", title, titleHtml || undefined, DOCX_STYLE.title)];
-    for (let i = 0; i < sheet.length; i++) {
-      const s = sheet[i];
+    const parts: string[] = [];
+    if (t.trim()) parts.push(headingHtml("h1", t, th || undefined, DOCX_STYLE.title));
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
       if (i > 0) parts.push(brk);
-      const raw = s.html ? cleanMd(s.html) : await marked.parse(cleanMd(s.markdown));
+      if (b.title.trim()) parts.push(headingHtml("h2", b.title, b.titleHtml, DOCX_STYLE.heading));
+      const raw = b.html ? cleanMd(b.html) : await marked.parse(cleanMd(b.markdown));
       const inner = styleParagraphs(raw, DOCX_STYLE.body)
         .replace(/<h([1-6])(\s[^>]*)?>/g, (_m: string, n: string) => `<h${n} style="font-family:'Times New Roman';font-weight:bold;font-size:${n === "1" ? 16 : n === "2" ? 14 : 12}pt">`);
-      parts.push(headingHtml("h2", s.title, s.titleHtml, DOCX_STYLE.heading) + `<div>${inner}</div>`);
-    }
-    if (result.references.length) {
-      parts.push(brk, `<h2 style="${DOCX_STYLE.heading}">References</h2>`,
-        ...result.references.map((r) => { const t = refText(r); return `<p style="${DOCX_STYLE.body}">${escHtml(t.head)} <a href="${t.link}">${escHtml(t.link)}</a></p>`; }));
+      parts.push(`<div>${inner}</div>`);
     }
     const blob = await HTMLtoDOCX(`<div>${parts.join("")}</div>`, null, {
       font: "Times New Roman", fontSize: 24,
@@ -540,6 +607,11 @@ export function ReportView({ sessionId }: { sessionId: string }) {
     });
     download(blob as Blob, `${base}.docx`);
   }
+
+  const pausedCurrent = useMemo(
+    () => reports.find((r) => meta !== null && r.chat_id === meta.chatId && r.status === "paused") ?? null,
+    [reports, meta],
+  );
 
   const pendingSections = useMemo(
     () => (draft?.sections ?? []).filter((p) => !sheet.some((s) => s.section_id === p.section_id)),
@@ -606,7 +678,6 @@ export function ReportView({ sessionId }: { sessionId: string }) {
                       <button onClick={() => openReport(r)} className="flex items-center gap-1 hover:text-indigo">
                         {r.status === "paused" ? "Open" : "Open"} <ArrowRight className="h-3 w-3" />
                       </button>
-                      {r.status === "paused" && <button onClick={() => void resumePaused(r)} className="ml-2 flex items-center gap-1 rounded-md bg-indigo px-2 py-1 text-micro text-white hover:bg-indigo-dark">Resume</button>}
                     </div>
                   </div>
                 </li>
@@ -689,56 +760,49 @@ export function ReportView({ sessionId }: { sessionId: string }) {
       <ReportToolbar active={active} />
       <div className="min-h-0 flex-1 overflow-y-auto bg-paper-dim/40 py-8">
         <div className="rp-sheet">
-          <RichField kind="title" text={title || "Report"} html={titleHtml || undefined} disabled={running || !result}
-            onCommit={saveTitle} onActivate={activate} onRelease={release} />
-          {sheet.map((s) => (
-            <section key={s.section_id} id={`sec-${s.section_id}`}
-              className={`transition-colors duration-700 ${flashIds.includes(s.section_id) ? "rounded-sm bg-indigo/10 outline outline-2 outline-indigo/30" : ""}`}>
-              <RichField kind="heading" text={s.title} html={s.titleHtml} disabled={running || !s.final}
-                onCommit={(t, h) => saveSectionTitle(s.section_id, t, h)} onActivate={activate} onRelease={release} />
-              {editing === s.section_id ? (
-                <SectionEditor initial={s.markdown} initialHtml={s.html}
-                  onSave={(md, html) => saveSection(s.section_id, md, html)} onCancel={() => setEditing(null)}
-                  onActivate={activate} onRelease={release} />
-              ) : (
-                <div onClick={(e) => {
-                  const a = (e.target as HTMLElement).closest("a");
-                  if (a) {
-                    const h = a.getAttribute("href") ?? "";
-                    if (h.startsWith("#rp-ref-")) { e.preventDefault(); document.getElementById(h.slice(1))?.scrollIntoView({ behavior: "smooth", block: "center" }); }
-                    return;
-                  }
-                  if (!running && s.final) setEditing(s.section_id);
-                }}
-                  className={!running && s.final ? "cursor-text" : ""}>
-                  {s.html ? (
-                    <div dangerouslySetInnerHTML={{ __html: renderStored(s.html) }} />
-                  ) : (
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { throwOnError: false }]]} components={mdComponents}>
-                      {linkCitations(s.markdown)}
-                    </ReactMarkdown>
-                  )}
-                  {!s.final && <span className="inline-block h-[1em] w-[2px] animate-pulse bg-indigo/70" />}
-                </div>
-              )}
-            </section>
-          ))}
+          <RichField kind="title" text={title} placeholder="Untitled report" html={titleHtml || undefined} disabled={locked || !result}
+            onChange={(t, h) => sync.queueTitle(t, h)} onFlush={flushSync} onActivate={activate} onRelease={release} />
+          {sheet.map((s) => {
+            const rend = capsOf(kinds, s.kind).derived ? KIND_RENDERERS[s.kind ?? ""] : undefined;
+            const derivedView = rend?.hasData(ctx) ? rend.view(ctx) : null;
+            const canEdit = !locked && s.final;
+            return (
+              <section key={s.section_id} id={`sec-${s.section_id}`}
+                className={`transition-colors duration-700 ${flashIds.includes(s.section_id) ? "rounded-sm bg-indigo/10 outline outline-2 outline-indigo/30" : ""}`}>
+                <RichField kind="heading" text={s.title} placeholder="Heading" html={s.titleHtml} disabled={!canEdit}
+                  onChange={(t, h) => sync.queueSection({ section_id: s.section_id, title: t, title_html: h })}
+                  onFlush={flushSync} onActivate={activate} onRelease={release} />
+                {derivedView ?? (editing === s.section_id ? (
+                  <SectionEditor initial={s.markdown} initialHtml={s.html}
+                    onChange={(md, html) => sync.queueSection({ section_id: s.section_id, content: md, html })}
+                    onDone={finishEdit} onActivate={activate} onRelease={release} />
+                ) : (
+                  <div onClick={(e) => {
+                    const a = (e.target as HTMLElement).closest("a");
+                    if (a) {
+                      const h = a.getAttribute("href") ?? "";
+                      if (h.startsWith("#rp-ref-")) { e.preventDefault(); document.getElementById(h.slice(1))?.scrollIntoView({ behavior: "smooth", block: "center" }); }
+                      return;
+                    }
+                    if (canEdit) setEditing(s.section_id);
+                  }}
+                    className={`${canEdit ? "cursor-text" : ""} ${!s.markdown.trim() && !s.html ? "min-h-6" : ""}`}>
+                    {s.html ? (
+                      <div dangerouslySetInnerHTML={{ __html: renderStored(s.html) }} />
+                    ) : (
+                      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { throwOnError: false }]]} components={mdComponents}>
+                        {linkCitations(s.markdown)}
+                      </ReactMarkdown>
+                    )}
+                    {!s.final && <span className="inline-block h-[1em] w-[2px] animate-pulse bg-indigo/70" />}
+                  </div>
+                ))}
+              </section>
+            );
+          })}
           {running && pendingSections.map((p) => (
             <section key={p.section_id} className="opacity-40"><h2>{p.title}</h2></section>
           ))}
-          {result && result.references.length > 0 && (
-            <section>
-              <h2>References</h2>
-              {result.references.map((r) => {
-                const t = refText(r);
-                return (
-                  <p key={r.id} id={`rp-ref-${r.id}`} className="rp-ref">
-                    {t.head} <a href={r.link} target="_blank" rel="noopener noreferrer">{r.link}</a>
-                  </p>
-                );
-              })}
-            </section>
-          )}
         </div>
       </div>
       </div>
@@ -847,6 +911,20 @@ export function ReportView({ sessionId }: { sessionId: string }) {
             </div>
 
             <div className="shrink-0 border-t border-line p-3">
+              {pausedCurrent && !running && (
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-gold/40 bg-gold-tint/40 px-2.5 py-2">
+                  <span className="min-w-0 flex-1 text-caption text-ink">
+                    Report paused ({pausedCurrent.completed_sections ?? 0}/{pausedCurrent.total_sections ?? 0} sections).
+                  </span>
+                  <button
+                    onClick={() => void resumePaused(pausedCurrent)}
+                    disabled={refining || busyUpload}
+                    className="shrink-0 rounded-md bg-indigo px-2.5 py-1 text-micro font-medium text-white hover:bg-indigo-dark disabled:opacity-50"
+                  >
+                    Resume
+                  </button>
+                </div>
+              )}
               {fileCards("mb-2 flex flex-col gap-1.5", true)}
               <div className="flex items-end gap-2 rounded-xl border border-line bg-paper-dim/70 px-2.5 py-1.5 focus-within:border-indigo/50">
                 <input ref={refineFileRef} type="file" multiple accept=".pdf,.txt,.md,.csv" className="hidden"

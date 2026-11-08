@@ -21,11 +21,12 @@ import Link from "next/link";
 import { RightRail } from "./RightRail";
 import { ChatPanel } from "./ChatPanel";
 import { GraphView } from "./GraphView";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, ApiAbortError } from "@/lib/api";
 import { StudioView } from "./studio/StudioView";
 import { ReportView } from "./report/ReportView";
 import { FilesPage } from "./FilesPage";
-
+import { reduceStreamEvent } from "@/lib/chatStreamReducer";
+import type { StreamEvent } from "@/lib/types";
 import type { ChatTurn, Paper, EvidenceMode, StatusStep, ReportType, ReportRecord } from "@/lib/types";
 import dynamic from "next/dynamic";
 
@@ -62,7 +63,15 @@ function mergePapers(existing: Paper[], incoming: Paper[]): Paper[] {
   }
   return Array.from(byTitle.values());
 }
-
+function applyGenerationEvent(
+  turnId: string,
+  event: StreamEvent,
+  setTurns: React.Dispatch<React.SetStateAction<ChatTurn[]>>,
+) {
+  setTurns((cur) =>
+    cur.map((t) => (t.id === turnId ? { ...t, ...reduceStreamEvent(t, event) } : t)),
+  );
+}
 const RAIL_WIDTH = 340;
 const STRIP_WIDTH = 44;
 const SIDEBAR_WIDTH = 260;
@@ -235,8 +244,8 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
           id: message.id,
           role: message.role as ChatTurn["role"],
           text: message.content,
-          streaming: isA && message.status === "streaming",
-          stopped: isA && message.status === "interrupted",
+          streaming: isA && (message.status === "streaming" || message.status === "generating"),
+          stopped: isA && (message.status === "interrupted" || message.status === "stopped"),
           references: Array.isArray(c.references) ? c.references as ChatTurn["references"] : [],
           statusSteps: Array.isArray(c.status_steps) ? c.status_steps as StatusStep[] : undefined,
           responseMode: isA ? ((c.response_mode as ChatTurn["responseMode"]) ?? (/^## /m.test(message.content) ? "researched" : "normal")) : undefined,
@@ -254,15 +263,42 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
         };
       }));
       const cleanups = messages
-        .filter((message) => message.status === "generating" || message.status === "streaming")
-        .map((message) => watchGeneration(initialChatId, message.id, (snapshot) => {
-          setTurns((current) => current.map((turn) => turn.id === snapshot.id ? {
-            ...turn,
-            text: snapshot.content,
-            streaming: snapshot.status === "generating" || snapshot.status === "streaming",
-            stopped: snapshot.status === "interrupted" || snapshot.status === "stopped",
-          } : turn));
-        }));
+        .filter((m) => m.role === "assistant" && (m.status === "generating" || m.status === "streaming"))
+        .map((message) => {
+          const controller = new AbortController();
+          let fellBack = false;
+          const startFallback = () => {
+            if (fellBack) return;
+            fellBack = true;
+            watchGeneration(initialChatId, message.id, (snapshot) => {
+              const c = (snapshot.citations ?? {}) as Record<string, unknown>;
+              setTurns((cur) => cur.map((turn) => turn.id === snapshot.id ? {
+                ...turn,
+                text: snapshot.content,
+                streaming: snapshot.status === "generating" || snapshot.status === "streaming",
+                stopped: snapshot.status === "interrupted" || snapshot.status === "stopped",
+                statusSteps: Array.isArray(c.status_steps) ? c.status_steps as StatusStep[] : turn.statusSteps,
+                references: snapshot.status === "complete" && Array.isArray(c.references)
+                  ? c.references as ChatTurn["references"] : turn.references,
+              } : turn));
+            });
+          };
+          setTurns((cur) => cur.map((turn) => turn.id === message.id
+            ? { ...turn, text: "", previewText: undefined, statusSteps: [], streaming: true, stopped: false }
+            : turn));
+          api.chatGenerationStream(message.id, (event) => {
+            applyGenerationEvent(message.id, event, setTurns); 
+          }, controller.signal)
+            .catch((e) => { if (!(e instanceof ApiAbortError)) startFallback(); })
+            .finally(() => {
+              if (controller.signal.aborted) return;
+              api.getChat(initialChatId).then((msgs) => {
+                const m = msgs.find((x) => x.id === message.id);
+                if (m && (m.status === "generating" || m.status === "streaming")) startFallback();
+              }).catch(() => {});
+            });
+          return () => controller.abort();
+        });
       (window as Window & { __sykraGenerationCleanups?: (() => void)[] }).__sykraGenerationCleanups?.forEach((cleanup) => cleanup());
       (window as Window & { __sykraGenerationCleanups?: (() => void)[] }).__sykraGenerationCleanups = cleanups;
     }).catch(() => setTurns([]));

@@ -131,6 +131,7 @@ export type ChatTurn = {
   paperLinks?: string[];
   methodNote?: string | null;
   sourceReport?: ReportOpts;
+  messageId?: string;
 };
 
 export type ChatRequest = {
@@ -540,9 +541,18 @@ export type ReportStructureDraft = {
   analysis: ReportAnalysis; structure_source: string; standard_used?: string | null;
   sections: ReportStructureSection[]; notes: string[];
 };
+
+export type KindCaps = {
+  default_title: string; derived: boolean; ai_rewritable: boolean; clearable: boolean;
+  removable: boolean; singleton: boolean; trailing: boolean; exports: boolean;
+};
+
+export type KindRegistry = Record<string, KindCaps>;
+
+
 export type ReportRunSection = {
   section_id: string; title: string; content: string; confidence?: string;
-  html?: string | null; title_html?: string | null;
+  html?: string | null; title_html?: string | null; kind?: string;
 };
 
 
@@ -550,6 +560,7 @@ export type ReportRunResult = {
   turn_id: string; chat_id: string; message_id: string; title: string; answer: string;
   references: ReferenceEntry[]; sections: ReportRunSection[]; papers: Paper[];
   method_note?: string | null; disclaimer?: string | null; title_html?: string | null;
+  version?: number; kinds?: KindRegistry;
 };
 
 
@@ -560,11 +571,11 @@ export type ReportStreamEvent =
   | { type: "progress"; label: string; stage?: string; detail?: string; items?: string[] }
   | { type: "refine_plan"; sections: RefineSection[] }
   | { type: "report_section"; section_id: string; title?: string; markdown: string; final: boolean }
-  | { type: "refine_done"; status: RefineStatus; changed: RefineSection[]; summary: string }
+  | { type: "refine_done"; status: RefineStatus; changed: RefineSection[]; summary: string; version?: number }
   | { type: "result"; payload: ReportRunResult | { answer: string; changed: string[] } }
   | { type: "filename"; filename: string }
   | { type: "done" } | { type: "cancelled" } | { type: "error"; message: string }
-  | { type: "report_structure"; sections: { section_id: string; title: string }[] };
+  | { type: "report_structure"; sections: { section_id: string; title: string; kind?: string }[] };
 
 
 export type ReportArtifact = {
@@ -574,6 +585,7 @@ export type ReportArtifact = {
   records: ReportRecord[]; evidence_mode: EvidenceMode; report_type?: string | null;
   paper_links: string[]; analysis?: ReportAnalysis | null; title_html?: string | null;
   refine_log?: { instruction: string; status: RefineStatus; summary: string; changed: RefineSection[]; ts: string }[];
+  version?: number; kinds?: KindRegistry;
 };
 
 

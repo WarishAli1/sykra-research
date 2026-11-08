@@ -70,7 +70,13 @@ export function ReportToolbar({ active }: { active: ActiveField | null }) {
   const kind = active?.kind ?? "body";
   const d = FIELD_DEFAULTS[kind];
   const off = !editor;
-
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!editor) return;
+    const h = () => tick((n) => n + 1);
+    editor.on("transaction", h);
+    return () => { editor.off("transaction", h); };
+  }, [editor]);
   const tf = (editor?.getAttributes("textFormat") ?? {}) as { fontFamily?: string | null; fontSize?: number | null; fontWeight?: string | null };
   const blk = (editor?.getAttributes("paragraph") ?? {}) as { textAlign?: Align | null; lineHeight?: number | null };
   const font = tf.fontFamily || d.font;

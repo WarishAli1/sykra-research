@@ -11,14 +11,13 @@ def normalize_title(title: str) -> str:
 
 
 def dedupe_sections(sections: list[dict]) -> list[dict]:
-    result: list[dict] = []
-    seen: set[str] = set()
-    for section in sections:
-        key = normalize_title(str(section.get("title", "")))
-        if not key or key in seen:
+    result, seen = [], set()
+    for s in sections:
+        key = str(s.get("section_id") or s.get("id") or "").strip() or "t:" + normalize_title(str(s.get("title", "")))
+        if key in ("", "t:") or key in seen:
             continue
         seen.add(key)
-        result.append(section)
+        result.append(s)
     return result
 
 

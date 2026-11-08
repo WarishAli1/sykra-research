@@ -240,7 +240,12 @@ export const api = {
       body: JSON.stringify(body),
       signal,
     }),
-
+  reportFromChat: (body: { session_id: string; message_id: string; title?: string }) =>
+    request<{ chat_id: string; message_id: string }>("/report/from-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   reportStructure: (body: { query: string; session_id?: string; evidence_mode?: EvidenceMode; guideline_text?: string | null }, signal?: AbortSignal) =>
     request<ReportStructureDraft>("/report/structure", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -262,12 +267,13 @@ export const api = {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body), signal,
     }, onEvent),
-
-  reportPatchSections: (body: { chat_id: string; message_id: string; title?: string; title_html?: string; sections: { section_id: string; content?: string; title?: string; html?: string; title_html?: string }[]; }) =>
-    request<{ ok: boolean; answer: string }>("/report/sections", {
+  
+  reportPatchSections: (body: { chat_id: string; message_id: string; title?: string; title_html?: string; sections: { section_id: string; content?: string; title?: string; html?: string; title_html?: string }[]; base_version?: number; }, opts?: { keepalive?: boolean }) =>
+    request<{ ok: boolean; answer: string; version: number }>("/report/sections", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      keepalive: opts?.keepalive,
     }),
 
   reportList: (sessionId: string) =>
@@ -342,7 +348,17 @@ export const api = {
       onEvent
     );
   },
-
+  chatGenerationStream: (
+    messageId: string,
+    onEvent: (event: StreamEvent) => void,
+    signal?: AbortSignal,
+    since = 0,
+  ) =>
+    streamRequest<StreamEvent>(
+      `/chat/generation/${encodeURIComponent(messageId)}${queryString({ since: String(since) })}`,
+      { method: "GET", signal },
+      onEvent,
+    ),
   cancelStream(requestId: string): Promise<{ cancelled: boolean }> {
     return request<{ cancelled: boolean }>(`/chat/cancel/${encodeURIComponent(requestId)}`, {
       method: "POST",

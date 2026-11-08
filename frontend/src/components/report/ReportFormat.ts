@@ -155,8 +155,7 @@ export function loadHtml(editor: Editor, html: string) {
 
 export const escHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const plainToHtml = (t: string) => `<p>${escHtml(t)}</p>`;
-export const hasFormatting = (html: string) => /\sstyle="/i.test(html);
-
+export const hasFormatting = (html: string) => /\sstyle="/i.test(html) || /<(table|figure|img)\b/i.test(html);
 export function editorMarkdown(editor: Editor): string {
   type MdStorage = { markdown: { getMarkdown(): string } };
   return (editor.storage as unknown as MdStorage).markdown

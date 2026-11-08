@@ -8,23 +8,9 @@ import rehypeKatex from "rehype-katex";
 import { ResearchSteps } from "./ResearchSteps";
 import "katex/dist/katex.min.css";
 import {
-  BookMarked,
-  Download,
-  Loader2,
-  Share2,
-  Copy,
-  Check,
-  ThumbsUp,
-  ThumbsDown,
-  MoreHorizontal,
-  RefreshCw,
-  FileText,
-  FileDown,
-  GraduationCap,
-  OctagonX,
-  Zap,
-  ChevronDown,
-  Table2,
+  BookMarked, Download, Loader2, Share2, Copy, Check, ThumbsUp,
+  ThumbsDown, MoreHorizontal, RefreshCw, FileText, FileDown,
+  GraduationCap, OctagonX, Zap, ChevronDown, Table2, FileOutput,
 } from "lucide-react";
 import type { ChatTurn } from "@/lib/types";
 import { api, ApiError, resolveAssetUrl } from "@/lib/api";
@@ -317,11 +303,13 @@ export function ChatMessage({
   sessionId,
   onRegenerate,
   onOpenGraph,
+  onTransferToReport,
 }: {
   turn: ChatTurn;
   sessionId: string;
   onRegenerate?: () => void | Promise<void>;
   onOpenGraph?: () => void;
+  onTransferToReport?: () => void | Promise<void>;
 }) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -699,6 +687,19 @@ export function ChatMessage({
                       >
                         <RefreshCw className={`h-3.5 w-3.5 text-ink-soft ${regenerating ? "animate-spin" : ""}`} />
                         Regenerate
+                      </button>
+                    )}
+                    {onTransferToReport && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          void onTransferToReport();
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-caption text-ink hover:bg-paper-dim"
+                      >
+                        <FileOutput className="h-3.5 w-3.5 text-ink-soft" />
+                        Send to Report
                       </button>
                     )}
                     <button
