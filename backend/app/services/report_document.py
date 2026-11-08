@@ -10,13 +10,26 @@ def normalize_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.casefold()).strip()
 
 
+def section_keys(section: dict) -> set[str]:
+    """All identities a section can be matched on (id and normalized title)."""
+    keys: set[str] = set()
+    sid = str(section.get("section_id") or section.get("id") or "").strip()
+    if sid:
+        keys.add("id:" + sid)
+    title = normalize_title(str(section.get("title", "")))
+    if title:
+        keys.add("t:" + title)
+    return keys
+
+
 def dedupe_sections(sections: list[dict]) -> list[dict]:
-    result, seen = [], set()
+    result: list[dict] = []
+    seen: set[str] = set()
     for s in sections:
-        key = str(s.get("section_id") or s.get("id") or "").strip() or "t:" + normalize_title(str(s.get("title", "")))
-        if key in ("", "t:") or key in seen:
+        keys = section_keys(s)
+        if not keys or keys & seen:
             continue
-        seen.add(key)
+        seen |= keys
         result.append(s)
     return result
 
