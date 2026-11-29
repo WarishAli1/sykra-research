@@ -1,5 +1,5 @@
 from uuid import UUID, uuid4
-
+import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -16,12 +16,12 @@ from app.models.diagram_ai import (
     DiagramAiGenerateRequest,
     AiDiagramOutput,
 )
-from app.services.diagram_ai import edit as edit_diagram, generate as generate_diagram
+from app.services.diagram_ai import edit_diagram, generate_diagram
 from app.services.rate_limit import enforce_rate_limit
 from fastapi import Request
 
 router = APIRouter()
-
+logger = logging.getLogger(__name__)
 
 class DiagramDocumentRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
@@ -30,27 +30,25 @@ class DiagramDocumentRequest(BaseModel):
 
 
 @router.post("/ai/generate", response_model=AiDiagramOutput)
-def ai_generate(
-    request: Request,
-    payload: DiagramAiGenerateRequest,
-    user: User = Depends(get_current_user),
-    db: DBSession = Depends(get_db),
-):
+def ai_generate(request: Request, payload: DiagramAiGenerateRequest, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     require_research_session(db, user, payload.session_id)
     enforce_rate_limit(request, "diagram-ai", 10)
-    return generate_diagram(payload.diagram_type, payload.instruction)
+    try:
+        return generate_diagram(payload.diagram_type, payload.instruction)
+    except Exception:
+        logger.exception("diagram generation failed")
+        raise HTTPException(status_code=502, detail="The model could not produce a valid diagram. Try rephrasing.")
 
 
 @router.post("/ai/edit", response_model=DiagramAiEditOutput)
-def ai_edit(
-    request: Request,
-    payload: DiagramAiEditRequest,
-    user: User = Depends(get_current_user),
-    db: DBSession = Depends(get_db),
-):
+def ai_edit(request: Request, payload: DiagramAiEditRequest, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     require_research_session(db, user, payload.session_id)
     enforce_rate_limit(request, "diagram-ai", 10)
-    return edit_diagram(payload.document.model_dump(by_alias=True), payload.instruction)
+    try:
+        return edit_diagram(payload.document.model_dump(by_alias=True, exclude_none=True), payload.instruction)
+    except Exception:
+        logger.exception("diagram edit failed")
+        raise HTTPException(status_code=502, detail="The model could not apply that change. Try rephrasing.")
 
 
 def _serialize(record: DiagramDocument) -> dict:
@@ -59,7 +57,7 @@ def _serialize(record: DiagramDocument) -> dict:
         "id": str(record.id),
         "session_id": str(record.session_id),
         "title": record.title,
-        "document": validated.model_dump(by_alias=True),
+        "document": validated.model_dump(by_alias=True, exclude_none=True),
         "created_at": record.created_at,
         "updated_at": record.updated_at,
     }
@@ -77,7 +75,7 @@ def create_document(
         session_id=session.id,
         user_id=user.id,
         title=request.title,
-        document=request.document.model_dump(by_alias=True),
+        document=request.document.model_dump(by_alias=True, exclude_none=True),
     )
     db.add(record)
     db.commit()
@@ -121,7 +119,7 @@ def update_document(
     if record.session_id != session.id:
         raise HTTPException(status_code=400, detail="Document session cannot be changed.")
     record.title = request.title
-    record.document = request.document.model_dump(by_alias=True)
+    record.document = request.document.model_dump(by_alias=True, exclude_none=True)
     db.commit()
     db.refresh(record)
     return _serialize(record)

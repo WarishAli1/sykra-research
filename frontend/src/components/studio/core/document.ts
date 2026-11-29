@@ -17,9 +17,14 @@ export const diagramEdgeSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1),
   target: z.string().min(1),
+  sourceHandle: z.string().max(40).optional(),
+  targetHandle: z.string().max(40).optional(),
   label: z.string().max(200).optional(),
   type: z.string().max(40).optional(),
   protocol: z.string().max(40).optional(),
+  dashed: z.boolean().optional(),
+  bidirectional: z.boolean().optional(),
+  plain: z.boolean().optional(),
 });
 
 export const diagramPageSchema = z.object({

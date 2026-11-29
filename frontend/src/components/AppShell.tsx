@@ -37,7 +37,7 @@ import { PdfViewerBoundary } from "./PdfViewerBoundary";
 import { ConfirmDialog, NameDialog } from "./ConfirmDialog";
 import { SessionDashboard, type DashboardSession } from "./SessionDashboard";
 import { Avatar } from "./Avatar";
-import { ThemeProvider, useTheme, useLocalStorageFlag } from "@/lib/theme";
+import { ThemeProvider, useTheme } from "@/lib/theme";
 import { watchGeneration } from "@/lib/chatGenerationStore";
 
 const isHttpUrl = (v?: string | null) =>
@@ -178,9 +178,7 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
   const [toast, setToast] = useState<string | null>(null);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [studioTurns, setStudioTurns] = useState<ChatTurn[]>([]);
   const [railOpen, setRailOpen] = useState(true);
-  const [studioChatOpen, setStudioChatOpen] = useLocalStorageFlag("sykra:studio-chat-open", true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [tab, setTab] = useState<"library" | "explore">(initialGraphView ? "explore" : "library");
@@ -357,35 +355,6 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
     : lastAssistantTurn?.references?.map((r) => r.link) ?? []
   ).filter(Boolean);
 
-  const getConversationContext = useCallback(() => {
-    const reversed = [...turns].reverse();
-
-    const lastAssistant = reversed.find(
-      (t) => t.role === "assistant" && t.text?.trim()
-    );
-
-    const lastUser = reversed.find(
-      (t) => t.role === "user" && t.text?.trim()
-    );
-
-    const excerpt = [
-      lastAssistant?.text?.trim(),
-      lastUser?.text?.trim(),
-    ]
-      .filter(Boolean)
-      .join("\n\n")
-      .slice(0, 3000);
-
-    const paperLinks = papers
-      .map((p) => p.link)
-      .filter(Boolean) as string[];
-
-    return {
-      excerpt,
-      papers: paperLinks,
-    };
-  }, [turns, papers]);
-
   const handleNewPapers = useCallback((incoming: Paper[]) => {
     if (!incoming.length) return;
     setPapers((prev) => mergePapers(prev, incoming));
@@ -545,15 +514,15 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
 
   const chatPanel = (
     <ChatPanel
-      context={showStudio ? "studio" : "research"}
+      context="research"
       uploadedFilename={uploadedFilename}
       onUploadComplete={handleUploadComplete}
       onNewPapers={handleNewPapers}
       onOpenPdf={handleOpenPdf}
-      turns={showStudio ? studioTurns : turns}
-      setTurns={showStudio ? setStudioTurns : setTurns}
+      turns={turns}
+      setTurns={setTurns}
       sessionId={sessionId}
-      chatId={showStudio ? undefined : initialChatId}
+      chatId={initialChatId}
       onOpenGraph={handleOpenGraph}
       onRegenerated={refreshLibrary}
       uploadState={uploadState}
@@ -762,9 +731,6 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
           ) : showStudio ? (
             <StudioView
               sessionId={sessionId}
-              getConversationContext={getConversationContext}
-              chatOpen={studioChatOpen}
-              onToggleChat={() => setStudioChatOpen((open) => !open)}
             />
           ) : showGraphView ? (
             <div className="h-full flex flex-col">
@@ -786,38 +752,6 @@ function AppShellInner({ initialSessionId, initialChatId, dashboard = false, ini
             chatPanel
           )}
         </main>
-
-        {!dashboard && showStudio && (
-          <aside
-            className={`relative shrink-0 h-full overflow-hidden transition-[width] duration-200 ease-out ${studioChatOpen ? "border-l border-line" : ""}`}
-            style={{ width: studioChatOpen ? RAIL_WIDTH : 0 }}
-            aria-label="Studio chat"
-          >
-            {studioChatOpen ? (
-              <div className="h-full flex flex-col" style={{ width: RAIL_WIDTH }}>
-                <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                  <span className="text-xs font-semibold text-ink">Diagram assistant</span>
-                  <button
-                    onClick={() => setStudioChatOpen(false)}
-                    aria-label="Collapse studio chat"
-                    className="rounded-md p-1 text-ink-soft hover:bg-paper hover:text-ink"
-                  >
-                    <PanelRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1">{chatPanel}</div>
-              </div>
-            ) : (
-              <button
-                onClick={() => setStudioChatOpen(true)}
-                aria-label="Expand studio chat"
-                className="m-2 flex h-8 w-8 items-center justify-center rounded-md text-ink-soft hover:bg-paper hover:text-ink"
-              >
-                <PanelRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </aside>
-        )}
 
         {!dashboard && !showFiles && !pdfViewerUrl && !showStudio && !showReport && (
           <div

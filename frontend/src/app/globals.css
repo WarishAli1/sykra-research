@@ -150,6 +150,13 @@ html[data-theme="dark"] .text-black, html[data-theme="dark"] [class*="text-gray-
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+.studio-node-svg * { vector-effect: non-scaling-stroke; }
+.studio-handle { width: 10px; height: 10px; background: var(--indigo); opacity: 0; z-index: 10; transition: opacity .12s; }
+.react-flow__node:hover .studio-handle, .react-flow__node.selected .studio-handle { opacity: 1; }
+.studio-rotate { position: absolute; left: 50%; top: -28px; width: 12px; height: 12px; margin-left: -6px; border-radius: 9999px; background: var(--accent); cursor: grab; }
+.studio-shape-tile.active { outline: 1.5px solid var(--accent); border-radius: 6px; }
+.studio-page-tab.active { font-weight: 600; }
+.studio-assistant { width: 340px; flex: none; min-height: 0; border-left: 1px solid var(--line); }
 
 .container-page { width: min(100% - 2.5rem, 1200px); margin-inline: auto; }
 .button-primary, .button-secondary { display: inline-flex; align-items: center; gap: .5rem; border-radius: 999px; font-size: .875rem; font-weight: 700; transition: transform .2s ease, background-color .2s ease, box-shadow .2s ease; }

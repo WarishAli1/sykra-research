@@ -9,19 +9,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!response.ok) {
-    throw new Error(`Diagram request failed (${response.status})`);
+    let detail = "";
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      detail = "";
+    }
+    throw new Error(detail || `Diagram request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
 }
 
-export type SavedDiagram = { id: string; title: string; document: DiagramDocument };
+type PageType = DiagramDocument["pages"][number]["diagramType"];
+export type AiChart = { chart_type: "bar" | "line" | "pie" | "scatter"; data: Array<{ name: string; value: number }> };
+export type AiRelation = "flow" | "association" | "include" | "extend";
 export type AiDiagramOutput = {
-  diagram_type: DiagramDocument["pages"][number]["diagramType"];
+  reply: string;
+  diagram_type: PageType;
   title: string;
-  nodes: Array<{ id: string; type: string; label: string }>;
-  edges: Array<{ id: string; source: string; target: string; label?: string; type?: string }>;
+  nodes: Array<{ id: string; shape: string; label: string; chart?: AiChart | null }>;
+  edges: Array<{ id: string; source: string; target: string; label?: string | null; relation?: AiRelation }>;
 };
-export type DiagramPatch = { op: "add_node" | "update_node" | "remove_node" | "add_edge" | "update_edge" | "remove_edge"; id: string; value?: Record<string, unknown> };
+export type DiagramPatch = {
+  op: "add_node" | "update_node" | "remove_node" | "add_edge" | "update_edge" | "remove_edge";
+  id: string;
+  value?: { shape?: string | null; label?: string | null; source?: string | null; target?: string | null; relation?: AiRelation | null; chart?: AiChart | null } | null;
+};
+
+export type SavedDiagram = { id: string; title: string; document: DiagramDocument };
 
 export const diagramApi = {
   list(sessionId: string): Promise<{ documents: SavedDiagram[] }> {
@@ -39,10 +55,10 @@ export const diagramApi = {
       body: JSON.stringify({ session_id: sessionId, title: document.title, document }),
     });
   },
-  generate(sessionId: string, diagramType: DiagramDocument["pages"][number]["diagramType"], instruction: string): Promise<AiDiagramOutput> {
+  generate(sessionId: string, diagramType: PageType, instruction: string): Promise<AiDiagramOutput> {
     return request("/ai/generate", { method: "POST", body: JSON.stringify({ session_id: sessionId, diagram_type: diagramType, instruction }) });
   },
-  edit(sessionId: string, document: DiagramDocument, instruction: string): Promise<{ patches: DiagramPatch[] }> {
+  edit(sessionId: string, document: DiagramDocument, instruction: string): Promise<{ reply: string; patches: DiagramPatch[] }> {
     return request("/ai/edit", { method: "POST", body: JSON.stringify({ session_id: sessionId, document, instruction }) });
   },
 };

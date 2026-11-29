@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@tiptap/extension-table": "^3.32.0",
     "@tiptap/extension-table-cell": "^3.32.0",
     "@tiptap/extension-table-header": "^3.32.0",
@@ -20,10 +21,11 @@
     "d3-force": "^3.0.0",
     "framer-motion": "^12.43.0",
     "html-to-docx": "^1.8.0",
+    "html-to-image": "^1.11.11",
     "katex": "^0.18.1",
     "lucide-react": "^1.25.0",
     "marked": "^18.1.2",
-    "next": "16.4.2",
+    "next": "^16.4.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-force-graph-2d": "^1.29.1",

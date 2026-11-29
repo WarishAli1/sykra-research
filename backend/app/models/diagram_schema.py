@@ -32,6 +32,11 @@ class DiagramEdgeDocument(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     type: str | None = Field(default=None, max_length=40)
     protocol: str | None = Field(default=None, max_length=40)
+    sourceHandle: str | None = Field(default=None, max_length=40)
+    targetHandle: str | None = Field(default=None, max_length=40)
+    dashed: bool | None = None
+    bidirectional: bool | None = None
+    plain: bool | None = None
 
 
 class DiagramPageDocument(BaseModel):

@@ -32,18 +32,7 @@ export type DocumentValidator = (document: DiagramDocument) => DiagramIssue[];
 export type DiagramNodeComponent = ComponentType<NodeProps>;
 
 export type DiagramTypeDefinition = {
-  id: string;
+  id: DiagramDocument["pages"][number]["diagramType"];
   label: string;
-  icon: string;
-  description: string;
-  palette: PaletteGroup[];
-  nodeTypes: Record<string, DiagramNodeComponent>;
-  edgeTypes: Record<string, object>;
-  connectionRules: ConnectionRule[];
-  validateDocument: DocumentValidator;
-  templates: string[];
-  ai: { enabled: false; systemPrompt: string };
-  defaultStyles: Record<string, string>;
-  quickAdd: Record<string, DiagramNode["type"][]>;
-  globalNodeTypes?: Record<string, DiagramNodeComponent>;
+  validateDocument: (document: DiagramDocument) => DiagramIssue[];
 };
