@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import NetworkField from "@/components/Networkfield";
 
 const faqs: { q: string; a: ReactNode }[] = [
@@ -54,33 +54,6 @@ const WAVE_SATS: { x: number; y: number; to: number[] }[] = [
   { x: 760, y: 700, to: [2, 3] }, { x: 1000, y: 860, to: [3] }, { x: 1060, y: 700, to: [3] }, { x: 1150, y: 780, to: [3] },
 ];
 const PATH_D = "M0 240 C45 240 55 320 100 320 C235 320 235 485 370 485 C505 485 505 650 640 650 C775 650 775 815 910 815 C985 815 1010 840 1090 845";
-const GRAIN = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .1  0 0 0 0 .22  0 0 0 0 .15  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")`;
-
-const css = `.sk-page{background:#F0F7F2;color:#0B2B26}
-.sk-hero-bg{background:radial-gradient(52% 42% at 10% 0%,#FBFEFB 0%,transparent 62%),radial-gradient(58% 48% at 92% 6%,#DAF1DE 0%,transparent 66%),radial-gradient(72% 60% at 50% 100%,#C4DFCC 0%,transparent 72%),linear-gradient(180deg,#EFF7F1 0%,#E6F2E9 100%)}
-.sk-soft-a{background:radial-gradient(50% 70% at 100% 0%,#F3FAF5 0%,transparent 70%),radial-gradient(45% 65% at 0% 100%,#DCEDE1 0%,transparent 70%),#EBF5EE}
-.sk-soft-b{background:radial-gradient(50% 70% at 0% 0%,#F3FAF5 0%,transparent 68%),radial-gradient(50% 70% at 100% 100%,#D8EADF 0%,transparent 70%),#E9F4EC}
-.sk-panel{background:radial-gradient(70% 70% at 12% 8%,#F4FBF6 0%,transparent 60%),radial-gradient(75% 75% at 92% 92%,#A9C9B4 0%,transparent 70%),#D5E8DB}
-.sk-grain::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.26;mix-blend-mode:multiply;background-image:${GRAIN}}
-.sk-blob{position:absolute;border-radius:9999px;filter:blur(70px);animation:sk-drift 22s ease-in-out infinite alternate;will-change:transform}
-.sk-eyebrow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:#235347}
-.sk-btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border-radius:9999px;padding:.75rem 1.3rem;font-size:.9rem;font-weight:600;line-height:1;transition:background-color .2s,border-color .2s;cursor:pointer}
-.sk-btn:focus-visible{outline:2px solid #235347;outline-offset:2px}
-.sk-btn-primary{background:#C8643F;color:#FDF6F1;border:1px solid #C8643F}
-.sk-btn-primary:hover{background:#B3562F;border-color:#B3562F}
-.sk-btn-secondary{background:rgba(255,255,255,.55);color:#0B2B26;border:1px solid rgba(18,40,29,.28)}
-.sk-btn-secondary:hover{background:rgba(255,255,255,.85);border-color:rgba(18,40,29,.5)}
-.sk-btn-sm{padding:.6rem 1.05rem;font-size:.85rem}
-@keyframes sk-drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(60px,40px,0) scale(1.15)}}
-.sk-flow{stroke-dasharray:5 7;animation:sk-flow .9s linear infinite}
-.sk-ping{transform-box:fill-box;transform-origin:center;animation:sk-ping 1.8s ease-out infinite}
-@keyframes sk-flow{to{stroke-dashoffset:-12}}
-@keyframes sk-ping{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.9);opacity:0}}
-@media (prefers-reduced-motion:reduce){.sk-blob,.sk-flow,.sk-ping{animation:none}}`;
-
-function LandingStyles() {
-  return <style>{css}</style>;
-}
 
 function BrandLogo({ size }: { size: "navbar" | "footer" }) {
   return <span className="inline-flex items-center gap-2.5">
@@ -90,22 +63,44 @@ function BrandLogo({ size }: { size: "navbar" | "footer" }) {
 }
 
 function LogoLink({ size }: { size: "navbar" | "footer" }) {
-  return <Link href="/" aria-label="Sykra Research home" className="inline-flex items-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><BrandLogo size={size} /></Link>;
+  return <Link href="/" aria-label="Sykra Research home" className="inline-flex items-center rounded-md"><BrandLogo size={size} /></Link>;
 }
 
 function Container({ children, className = "", id }: { children: ReactNode; className?: string; id?: string }) {
   return <div id={id} className={`mx-auto w-full max-w-7xl px-6 lg:px-8 ${className}`}>{children}</div>;
 }
 
-function Eyebrow({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <p className={`sk-eyebrow ${className}`}>{children}</p>;
+function Eyebrow({ children, className = "", style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+  return <p className={`sk-eyebrow ${className}`} style={style}>{children}</p>;
+}
+
+const rise = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
+
+function Reveal({ children, delay = 0, className = "" }: { children: ReactNode; delay?: number; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.getBoundingClientRect().top < window.innerHeight * 0.92) return;
+    setPending(true);
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { setPending(false); io.disconnect(); }
+    }, { threshold: 0.15, rootMargin: "0px 0px -8% 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <div ref={ref} style={rise(delay)} className={`sk-reveal ${pending ? "sk-reveal-pending" : ""} ${className}`}>{children}</div>;
+}
+
+function blobFill(rgb: string, alpha: number) {
+  return `radial-gradient(closest-side,rgba(${rgb},${alpha}),rgba(${rgb},${alpha * 0.6}) 55%,rgba(${rgb},0))`;
 }
 
 function GradientBackdrop({ network }: { network?: "hero" | "section" | "banner" }) {
   return <div aria-hidden="true" className="sk-hero-bg sk-grain absolute inset-0 -z-10 overflow-hidden">
-    <div className="sk-blob" style={{ left: "-8%", top: "-10%", width: "46vw", height: "46vw", background: "rgba(218,241,222,.9)" }} />
-    <div className="sk-blob" style={{ right: "-10%", top: "4%", width: "44vw", height: "44vw", background: "rgba(142,182,155,.45)", animationDelay: "-7s" }} />
-    <div className="sk-blob" style={{ left: "28%", bottom: "-18%", width: "52vw", height: "40vw", background: "rgba(35,83,71,.16)", animationDelay: "-13s" }} />
+    <div className="sk-blob" style={{ left: "calc(-8% - 7vw)", top: "calc(-10% - 7vw)", width: "60vw", height: "60vw", background: blobFill("218,241,222", 0.9) }} />
+    <div className="sk-blob" style={{ right: "calc(-10% - 7vw)", top: "calc(4% - 7vw)", width: "58vw", height: "58vw", background: blobFill("142,182,155", 0.45), animationDelay: "-7s" }} />
+    <div className="sk-blob" style={{ left: "calc(28% - 8vw)", bottom: "calc(-18% - 6vw)", width: "68vw", height: "52vw", background: blobFill("35,83,71", 0.16), animationDelay: "-13s" }} />
     {network && <NetworkField variant={network} />}
   </div>;
 }
@@ -146,13 +141,13 @@ function Navbar() {
     >
       <Container className="grid h-[72px] grid-cols-[1fr_auto_1fr] items-center gap-4">
         <LogoLink size="navbar" />
-        
+
         <nav className="hidden items-center gap-1 rounded-full border border-[#163832]/15 bg-white/60 p-1.5 md:flex">
           {NAV_LINKS.map(({ href, label }) => (
             <a
               key={href}
               href={href}
-              className="rounded-full px-4 py-1.5 text-[13px] font-medium text-[#40584C] transition hover:bg-[#163832]/10 hover:text-ink"
+              className="rounded-full px-4 py-1.5 text-[13px] font-medium text-[#40584C] sk-link hover:bg-[#163832]/10 hover:text-ink"
             >
               {label}
             </a>
@@ -161,11 +156,11 @@ function Navbar() {
 
         <div className="hidden items-center gap-5 justify-self-end md:flex">
           {signedIn ? (
-            <Link href="/app/dashboard" className="text-sm font-semibold text-[#40584C] hover:text-ink">
+            <Link href="/app/dashboard" className="text-sm font-semibold text-[#40584C] sk-link hover:text-ink">
               Dashboard
             </Link>
           ) : (
-            <Link href="/login" className="text-sm font-semibold text-[#40584C] hover:text-ink">
+            <Link href="/login" className="text-sm font-semibold text-[#40584C] sk-link hover:text-ink">
               Login
             </Link>
           )}
@@ -173,9 +168,9 @@ function Navbar() {
             Open App <span aria-hidden="true">→</span>
           </Link>
         </div>
-        
+
         <button
-          className="justify-self-end rounded-md p-2 text-sm font-semibold text-ink md:hidden"
+          className="justify-self-end rounded-md p-2 text-sm font-semibold text-ink sk-link md:hidden"
           aria-label={open ? "Close menu" : "Open menu"}
           onClick={() => setOpen(!open)}
         >
@@ -184,7 +179,7 @@ function Navbar() {
       </Container>
 
       {open && (
-        <div className="border-t border-[#163832]/15 bg-[#eef7f0] md:hidden">
+        <div className="border-t border-[#163832]/15 bg-[#eef7f0] md:hidden sk-menu">
           <Container className="py-4">
             <nav className="flex flex-col gap-4 text-sm font-semibold text-ink">
               {NAV_LINKS.map(({ href, label }) => (
@@ -209,18 +204,18 @@ function Hero() {
   return <section className="relative isolate -mt-[68px] overflow-hidden pt-[68px]">
     <GradientBackdrop network="hero" />
     <Container className="relative pb-16 pt-14 text-center sm:pb-20 sm:pt-16">
-      <Eyebrow className="inline-flex items-center gap-2.5"><span className="h-1.5 w-1.5 bg-accent-landing" aria-hidden="true" />Agentic research workspace</Eyebrow>
-      <h1 className="mx-auto mt-6 max-w-4xl font-serif text-[34px] leading-[1.1] tracking-[-0.03em] text-ink sm:text-5xl lg:text-[56px]">
+      <Eyebrow className="sk-rise inline-flex items-center gap-2.5" style={rise(0)}><span className="h-1.5 w-1.5 bg-accent-landing" aria-hidden="true" />Agentic research workspace</Eyebrow>
+      <h1 className="sk-rise mx-auto mt-6 max-w-4xl font-serif text-[34px] leading-[1.1] tracking-[-0.03em] text-ink sm:text-5xl lg:text-[56px]" style={rise(90)}>
         Your Entire Research Journey, <em className="italic text-accent">Reimagined.</em>
       </h1>
-      <p className="mx-auto mt-5 max-w-xl font-serif text-lg text-forest sm:text-xl">One intelligent workspace. Every step of research.</p>
-      <p className="mx-auto mt-4 max-w-lg text-sm leading-6 text-[#40584C] sm:text-base sm:leading-7">Discover literature, ground every answer in real papers, watch your report write itself, and map it all with citations you can check.</p>
-      <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+      <p className="sk-rise mx-auto mt-5 max-w-xl font-serif text-lg text-forest sm:text-xl" style={rise(180)}>One intelligent workspace. Every step of research.</p>
+      <p className="sk-rise mx-auto mt-4 max-w-lg text-sm leading-6 text-[#40584C] sm:text-base sm:leading-7" style={rise(240)}>Discover literature, ground every answer in real papers, watch your report write itself, and map it all with citations you can check.</p>
+      <div className="sk-rise mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row" style={rise(320)}>
         <Link href="/app" className="sk-btn sk-btn-primary px-6 py-3.5">Open App <span aria-hidden="true">→</span></Link>
         <a href="#demo" className="sk-btn sk-btn-secondary px-6 py-3.5"><span aria-hidden="true">▶</span> Watch demo</a>
       </div>
-      <p className="mt-4 text-xs font-medium text-[#40584C]">No credit card <span className="mx-2 text-forest">/</span> Every answer cited</p>
-      <DemoPreview />
+      <p className="sk-rise mt-4 text-xs font-medium text-[#40584C]" style={rise(380)}>No credit card <span className="mx-2 text-forest">/</span> Every answer cited</p>
+      <div className="sk-rise" style={rise(460)}><DemoPreview /></div>
     </Container>
   </section>;
 }
@@ -239,7 +234,7 @@ function DemoPreview() {
     <div className="rounded-xl border border-[#163832]/20 bg-white/50 p-2 backdrop-blur-md">
       <div className="relative overflow-hidden rounded-lg bg-[#D5E8DB]">
         <video ref={videoRef} className="block aspect-video w-full object-cover" controls={started} muted playsInline preload="metadata" onEnded={() => setStarted(false)}><source src="/demo.mp4#t=0.1" type="video/mp4" />Your browser does not support embedded video.</video>
-        {!started && <button type="button" aria-label="Play demo video" onClick={start} className="group absolute inset-0 grid place-items-center bg-transparent transition-colors hover:bg-[#0B2B26]/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><span className="grid h-14 w-14 place-items-center rounded-full border border-[#FDF6F1]/60 bg-[#0B2B26]/85 text-[#FDF6F1] backdrop-blur-sm transition-transform group-hover:scale-105"><svg viewBox="0 0 24 24" className="ml-0.5 h-5 w-5 fill-current" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg></span></button>}
+        {!started && <button type="button" aria-label="Play demo video" onClick={start} className="absolute inset-0 grid place-items-center bg-transparent transition-colors hover:bg-[#0B2B26]/10 sk-play-hit"><span className="grid h-14 w-14 place-items-center rounded-full border border-[#FDF6F1]/60 bg-[#0B2B26]/85 text-[#FDF6F1] backdrop-blur-sm sk-play"><svg viewBox="0 0 24 24" className="ml-0.5 h-5 w-5 fill-current" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg></span></button>}
       </div>
     </div>
   </div>;
@@ -269,20 +264,22 @@ function Problem() {
   ];
   return <section className="sk-soft-a py-16 sm:py-24">
     <Container className="grid gap-10 lg:grid-cols-[5fr_7fr] lg:gap-16">
-      <div>
+      <Reveal>
         <Eyebrow>The hidden cost of scattered research</Eyebrow>
         <h2 className="mt-4 font-serif text-3xl leading-[1.1] tracking-tight text-ink sm:text-4xl">Your best thinking shouldn’t get lost in the hunt.</h2>
-      </div>
-      <ol className={`border-t ${RULE}`}>
-        {rows.map(([title, text, cost], i) => <li key={title} className={`grid gap-3 border-b ${RULE} py-6 sm:grid-cols-[3.5rem_1fr]`}>
-          <span className="font-mono text-xs font-semibold text-forest">0{i + 1}</span>
-          <div>
-            <h3 className="font-serif text-xl text-ink">{title}</h3>
-            <p className="mt-1.5 text-sm leading-6 text-[#40584C]">{text}</p>
-            <p className="mt-2.5 text-sm font-semibold text-forest">{cost}</p>
-          </div>
-        </li>)}
-      </ol>
+      </Reveal>
+      <Reveal delay={120}>
+        <ol className={`border-t ${RULE}`}>
+          {rows.map(([title, text, cost], i) => <li key={title} className={`grid gap-3 border-b ${RULE} py-6 sm:grid-cols-[3.5rem_1fr]`}>
+            <span className="font-mono text-xs font-semibold text-forest">0{i + 1}</span>
+            <div>
+              <h3 className="font-serif text-xl text-ink">{title}</h3>
+              <p className="mt-1.5 text-sm leading-6 text-[#40584C]">{text}</p>
+              <p className="mt-2.5 text-sm font-semibold text-forest">{cost}</p>
+            </div>
+          </li>)}
+        </ol>
+      </Reveal>
     </Container>
   </section>;
 }
@@ -290,7 +287,7 @@ function Problem() {
 type FeatureItem = { title: string; text: string };
 
 function FeatureRow({ title, subtitle, items, flip = false, children }: { title: string; subtitle: string; items: FeatureItem[]; flip?: boolean; children: ReactNode }) {
-  return <div className={`grid items-center gap-8 lg:gap-14 ${flip ? "lg:grid-cols-[7fr_5fr]" : "lg:grid-cols-[5fr_7fr]"}`}>
+  return <Reveal><div className={`grid items-center gap-8 lg:gap-14 ${flip ? "lg:grid-cols-[7fr_5fr]" : "lg:grid-cols-[5fr_7fr]"}`}>
     <div className={flip ? "lg:order-2" : ""}>
       <h3 className="font-serif text-2xl leading-tight tracking-tight text-ink sm:text-3xl">{title}</h3>
       <p className="mt-2.5 text-sm leading-6 text-[#40584C] sm:text-base sm:leading-7">{subtitle}</p>
@@ -301,10 +298,10 @@ function FeatureRow({ title, subtitle, items, flip = false, children }: { title:
           <p className="text-sm font-semibold text-ink">{itemTitle}</p><p className="mt-1 text-sm leading-6 text-[#40584C]">{text}</p>
         </li>)}
       </ul>
-      <Link href="/app" className="mt-6 inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-forest transition hover:text-accent-landing">Try it in the app <span aria-hidden="true">→</span></Link>
+      <Link href="/app" className="mt-6 inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-forest sk-link hover:text-accent-landing">Try it in the app <span aria-hidden="true">→</span></Link>
     </div>
     <div className={`sk-panel sk-grain relative overflow-hidden rounded-xl border ${RULE} p-4 sm:p-6 ${flip ? "lg:order-1" : ""}`}><div className="relative z-10">{children}</div></div>
-  </div>;
+  </div></Reveal>;
 }
 
 function Shot({ src, alt, width, height }: { src: string; alt: string; width: number; height: number }) {
@@ -395,7 +392,10 @@ function PipelineNetwork({ active, onSelect }: { active: number; onSelect: (i: n
 
 function Pipeline() {
   const [active, setActive] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [playing, setPlaying] = useState(true);
+  const paused = hovered || focused || !playing;
   const [inView, setInView] = useState(false);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -413,7 +413,7 @@ function Pipeline() {
   const pick = (i: number) => setActive(i);
   return <section ref={ref} id="pipeline" className="sk-soft-a scroll-mt-24">
     <Container className="py-16 sm:py-24">
-      <div className="grid items-center gap-10 lg:grid-cols-[5fr_7fr] lg:gap-16" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+      <div className="grid items-center gap-10 lg:grid-cols-[5fr_7fr] lg:gap-16" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(e) => setFocused(e.target.matches(":focus-visible"))} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
         <div>
           <Eyebrow>Under the hood</Eyebrow>
           <h2 className="mt-4 font-serif text-3xl leading-[1.1] tracking-tight text-ink sm:text-4xl">From one question to a checked, cited answer.</h2>
@@ -422,11 +422,11 @@ function Pipeline() {
             {pipeline.map(({ title, text }, i) => {
               const on = active === i;
               return <li key={title} className={`border-b ${RULE}`}>
-                <button type="button" onClick={() => pick(i)} onFocus={() => pick(i)} aria-current={on} className="grid w-full grid-cols-[2.25rem_1fr] items-baseline py-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                <button type="button" onClick={() => pick(i)} onFocus={() => pick(i)} aria-current={on} className="grid w-full grid-cols-[2.25rem_1fr] items-baseline py-3.5 text-left sk-row">
                   <span className={`font-mono text-xs font-semibold transition-colors ${on ? "text-accent-landing" : "text-forest"}`}>0{i + 1}</span>
                   <span>
                     <span className={`block font-serif text-xl transition-colors ${on ? "text-ink" : "text-ink/55"}`}>{title}</span>
-                    <span className={`grid transition-[grid-template-rows,opacity] duration-500 ${on ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}><span className="overflow-hidden"><span className="block pt-1.5 text-sm leading-6 text-[#40584C]">{text}</span></span></span>
+                    <span className={`block pt-1.5 text-sm leading-6 text-[#40584C] transition-opacity duration-300 ${on ? "opacity-100" : "opacity-80"}`}>{text}</span>
                   </span>
                 </button>
               </li>;
@@ -436,7 +436,13 @@ function Pipeline() {
         <div className={`sk-panel sk-grain relative overflow-hidden rounded-xl border ${RULE} p-4 sm:p-6`}>
           <div className="relative z-10">
             <PipelineNetwork active={active} onSelect={pick} />
-            <div className="mt-2 flex justify-between font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-forest"><span>Stage 0{active + 1} / 06</span><span>{pipeline[active].title}</span></div>
+            <div className="mt-2 flex items-center justify-between font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-forest">
+              <span>Stage 0{active + 1} / 06</span>
+              <span className="flex items-center gap-4">
+                <span>{pipeline[active].title}</span>
+                <button type="button" onClick={() => setPlaying((p) => !p)} aria-pressed={!playing} aria-label={playing ? "Pause automatic rotation" : "Resume automatic rotation"} className="rounded-sm text-forest sk-link hover:text-ink">{playing ? "Pause" : "Play"}</button>
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -444,8 +450,8 @@ function Pipeline() {
   </section>;
 }
 
-function useScrollProgress<T extends HTMLElement>(ref: { current: T | null }, anchor = 0.65) {
-  const [progress, setProgress] = useState(0);
+function useScrollSteps<T extends HTMLElement>(ref: { current: T | null }, stops: number[], paint: (progress: number) => void, anchor = 0.65) {
+  const [reached, setReached] = useState(0);
   useEffect(() => {
     let frame = 0;
     const update = () => {
@@ -453,9 +459,9 @@ function useScrollProgress<T extends HTMLElement>(ref: { current: T | null }, an
       const el = ref.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      if (rect.height === 0) { setProgress(0); return; }
-      const next = Math.min(1, Math.max(0, (window.innerHeight * anchor - rect.top) / rect.height));
-      setProgress((prev) => (Math.abs(prev - next) < 0.002 ? prev : next));
+      const progress = rect.height === 0 ? 0 : Math.min(1, Math.max(0, (window.innerHeight * anchor - rect.top) / rect.height));
+      paint(progress);
+      setReached(stops.filter((stop) => progress >= stop - 0.01).length);
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
     update();
@@ -466,8 +472,8 @@ function useScrollProgress<T extends HTMLElement>(ref: { current: T | null }, an
       window.removeEventListener("resize", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [ref, anchor]);
-  return progress;
+  }, [ref, stops, paint, anchor]);
+  return reached;
 }
 
 function StepNode({ active }: { active: boolean }) {
@@ -477,8 +483,15 @@ function StepNode({ active }: { active: boolean }) {
 function WavePath() {
   const stageRef = useRef<HTMLDivElement>(null);
   const pathRef = useRef<SVGPathElement>(null);
-  const progress = useScrollProgress(stageRef);
+  const fillRef = useRef<SVGPathElement>(null);
   const [stops, setStops] = useState<number[]>([0.1, 0.36, 0.62, 0.88]);
+  const paint = useCallback((progress: number) => {
+    const fill = fillRef.current;
+    if (!fill) return;
+    fill.style.strokeDashoffset = String(1 - progress);
+    fill.style.opacity = progress > 0.004 ? "1" : "0";
+  }, []);
+  const reached = useScrollSteps(stageRef, stops, paint);
   useEffect(() => {
     const measure = () => {
       const path = pathRef.current;
@@ -508,14 +521,14 @@ function WavePath() {
       {WAVE_SATS.map((p, i) => p.to.map((t) => <line key={`l${i}-${t}`} x1={p.x} y1={p.y} x2={stepPositions[t].x} y2={stepPositions[t].y} stroke="rgba(22,56,50,.11)" strokeWidth="1" />))}
       {WAVE_SATS.map((p, i) => <circle key={`c${i}`} cx={p.x} cy={p.y} r="3.5" fill="rgba(22,56,50,.18)" />)}
       <path ref={pathRef} d={PATH_D} fill="none" stroke="rgba(22,56,50,.22)" strokeWidth="2.5" strokeLinecap="round" />
-      <path d={PATH_D} pathLength={1} fill="none" stroke="var(--accent-landing)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="1 1" strokeDashoffset={1 - progress} style={{ opacity: progress > 0.004 ? 1 : 0 }} />
+      <path ref={fillRef} d={PATH_D} pathLength={1} fill="none" stroke="var(--accent-landing)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="1 1" strokeDashoffset={1} style={{ opacity: 0 }} />
     </svg>
     {steps.map((step, i) => {
       const { x, y } = stepPositions[i];
-      const active = progress >= stops[i] - 0.01;
+      const active = i < reached;
       return <div key={step.num}>
         <div className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: x, top: y }}><StepNode active={active} /></div>
-        <div className={`absolute w-[236px] transition-all duration-500 ${active ? "translate-y-0 opacity-100" : "translate-y-2 opacity-40"}`} style={{ left: x + 22, bottom: STAGE_H - y + 14 }}>
+        <div className={`absolute w-[236px] transition-[opacity,transform,translate] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:transition-opacity ${active ? "translate-y-0 opacity-100" : "translate-y-2 opacity-40"}`} style={{ left: x + 22, bottom: STAGE_H - y + 14 }}>
           <span aria-hidden="true" className="pointer-events-none absolute -bottom-6 right-0 select-none font-serif text-[88px] leading-none text-[#163832]/10">{step.num}</span>
           <div className="relative"><h3 className="text-[15px] font-semibold text-ink">{step.title}</h3><p className="mt-1.5 text-sm leading-6 text-[#40584C]">{step.text}</p></div>
         </div>
@@ -527,15 +540,20 @@ function WavePath() {
 function VerticalPath() {
   const listRef = useRef<HTMLOListElement>(null);
   const trackRef = useRef<HTMLSpanElement>(null);
-  const progress = useScrollProgress(trackRef);
+  const fillRef = useRef<HTMLSpanElement>(null);
   const [stops, setStops] = useState<number[]>([0, 0.33, 0.66, 1]);
+  const paint = useCallback((progress: number) => {
+    if (fillRef.current) fillRef.current.style.transform = `scaleY(${progress})`;
+  }, []);
+  const reached = useScrollSteps(trackRef, stops, paint);
   useEffect(() => {
     const measure = () => {
       const list = listRef.current;
       const track = trackRef.current;
       if (!list || !track || !track.offsetHeight) return;
       const items = Array.from(list.querySelectorAll<HTMLElement>("[data-step]"));
-      setStops(items.map((el) => el.offsetTop / track.offsetHeight));
+      const trackTop = track.offsetTop;
+      setStops(items.map((el) => Math.max(0, (el.offsetTop - trackTop) / track.offsetHeight)));
     };
     measure();
     window.addEventListener("resize", measure);
@@ -543,10 +561,10 @@ function VerticalPath() {
   }, []);
   return <ol ref={listRef} className="relative mx-auto mt-10 max-w-xl space-y-8 xl:hidden">
     <span ref={trackRef} aria-hidden="true" className="absolute bottom-[14px] left-[10px] top-[14px] w-0.5 -translate-x-1/2 bg-[#163832]/20">
-      <span className="block h-full w-full origin-top bg-accent-landing" style={{ transform: `scaleY(${progress})` }} />
+      <span ref={fillRef} className="block h-full w-full origin-top bg-accent-landing" style={{ transform: "scaleY(0)" }} />
     </span>
     {steps.map((step, i) => {
-      const active = progress >= stops[i] - 0.01;
+      const active = i < reached;
       return <li key={step.num} data-step className="relative flex gap-4">
         <div className="relative z-10 shrink-0 pt-0.5"><StepNode active={active} /></div>
         <div className={`relative pt-0.5 transition-opacity duration-500 ${active ? "opacity-100" : "opacity-50"}`}>
@@ -574,10 +592,19 @@ function FAQ() {
   const [active, setActive] = useState<number | null>(0);
   return <section id="faq" className="scroll-mt-24 bg-[#EBF5EE]"><Container className="py-16 sm:py-24"><div className="mx-auto max-w-3xl">
     <div className="text-center"><Eyebrow>Questions, answered</Eyebrow><h2 className="mt-4 font-serif text-3xl tracking-tight text-ink sm:text-4xl">Before you begin.</h2></div>
-    <div className={`mt-10 divide-y divide-[#163832]/15 border-y ${RULE}`}>{faqs.map(({ q, a }, i) => <div key={q}>
-      <button className="flex w-full items-center justify-between gap-6 py-4 text-left text-[15px] font-semibold text-ink" onClick={() => setActive(active === i ? null : i)} aria-expanded={active === i}>{q}<span aria-hidden="true" className="shrink-0 font-mono text-lg leading-none text-[#40584C]">{active === i ? "−" : "+"}</span></button>
-      {active === i && <p className="max-w-2xl pb-4 pr-10 text-sm leading-6 text-[#40584C]">{a}</p>}
-    </div>)}</div>
+    <div className={`mt-10 divide-y divide-[#163832]/15 border-y ${RULE}`}>{faqs.map(({ q, a }, i) => {
+      const open = active === i;
+      const panelId = `faq-panel-${i}`;
+      return <div key={q}>
+        <button type="button" className="flex w-full items-center justify-between gap-6 py-4 text-left text-[15px] font-semibold text-ink sk-row" onClick={() => setActive(open ? null : i)} aria-expanded={open} aria-controls={panelId}>
+          {q}
+          <span aria-hidden="true" data-open={open} className="sk-chev shrink-0 font-mono text-lg leading-none text-[#40584C]">+</span>
+        </button>
+        <div id={panelId} className="sk-collapse" data-open={open} inert={open ? undefined : true}>
+          <div><p className="max-w-2xl pb-4 pr-10 text-sm leading-6 text-[#40584C]">{a}</p></div>
+        </div>
+      </div>;
+    })}</div>
   </div></Container></section>;
 }
 
@@ -595,11 +622,11 @@ function Footer() {
       <div><LogoLink size="footer" /><p className="mt-3 max-w-xs text-sm leading-6 text-[#40584C]">A calmer, more credible way to move through research.</p></div>
       <div>
         <h3 className="sk-eyebrow">Product</h3>
-        <div className="mt-3 space-y-2.5 text-sm text-[#40584C]">{product.map(([label, href]) => <a key={label} href={href} className="block transition hover:text-ink">{label}</a>)}</div>
+        <div className="mt-3 space-y-2.5 text-sm text-[#40584C]">{product.map(([label, href]) => <a key={label} href={href} className="block sk-link hover:text-ink">{label}</a>)}</div>
       </div>
       <div>
         <h3 className="sk-eyebrow">Legal</h3>
-        <div className="mt-3 space-y-2.5 text-sm text-[#40584C]">{legal.map(([label, href]) => <Link key={label} href={href} className="block transition hover:text-ink">{label}</Link>)}</div>
+        <div className="mt-3 space-y-2.5 text-sm text-[#40584C]">{legal.map(([label, href]) => <Link key={label} href={href} className="block sk-link hover:text-ink">{label}</Link>)}</div>
       </div>
     </Container>
     <Container className={`relative flex flex-col gap-3 border-t ${RULE} py-4 text-xs text-[#40584C] sm:flex-row sm:justify-between`}>
@@ -610,7 +637,6 @@ function Footer() {
 
 export default function LandingPage() {
   return <main className="sk-page">
-    <LandingStyles />
     <Navbar />
     <Hero />
     <Band />

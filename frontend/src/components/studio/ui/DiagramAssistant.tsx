@@ -82,7 +82,7 @@ export function DiagramAssistant({ sessionId, current, onApply, onClose }: { ses
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <span className="flex items-center gap-2 text-sm font-semibold text-ink"><Sparkles className="h-4 w-4 text-accent" />Diagram assistant</span>
+        <span className="flex items-center gap-2 text-sm font-semibold text-ink">Diagram assistant</span>
         <button aria-label="Collapse chat" onClick={onClose}><PanelRightClose className="h-4 w-4 text-ink-soft" /></button>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">

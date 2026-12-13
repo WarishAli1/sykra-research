@@ -10,8 +10,9 @@ export default function NetworkField({ variant = "hero" }: { variant?: "hero" | 
     if (!canvas || !ctx) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     type P = { x: number; y: number; vx: number; vy: number; bx: number; by: number; r: number; hub: boolean };
-    let pts: P[] = [];
-    let w = 0, h = 0, link = 150, raf = 0, visible = true;
+    const pts: P[] = [];
+    let w = 0, h = 0, link = 150, raf = 0, last = 0;
+    const FRAME = 1000 / 60;
     const R = 200;
     const m = { cx: -1e4, cy: -1e4, x: -1e4, y: -1e4, s: 0, on: 0 };
 
@@ -23,22 +24,23 @@ export default function NetworkField({ variant = "hero" }: { variant?: "hero" | 
       return Math.max(base, m.s * Math.max(0, 1 - Math.hypot(x - m.x, y - m.y) / (R * 1.3)));
     };
 
-    const draw = () => {
+    const draw = (dt: number) => {
+      const ease = (rate: number) => 1 - (1 - rate) ** dt;
       const rect = canvas.getBoundingClientRect();
       const tx = m.cx - rect.left, ty = m.cy - rect.top;
       m.on = tx >= 0 && tx <= w && ty >= 0 && ty <= h ? 1 : 0;
       if (m.on && m.s < 0.02) { m.x = tx; m.y = ty; }
-      m.s += (m.on - m.s) * 0.08;
-      if (m.on) { m.x += (tx - m.x) * 0.2; m.y += (ty - m.y) * 0.2; }
+      m.s += (m.on - m.s) * ease(0.08);
+      if (m.on) { m.x += (tx - m.x) * ease(0.2); m.y += (ty - m.y) * ease(0.2); }
 
       ctx.clearRect(0, 0, w, h);
       for (const p of pts) {
         if (m.s > 0.01) {
           const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
-          if (d < R && d > 0.1) { const f = (1 - d / R) ** 2 * 0.09 * m.s; p.vx += (dx / d) * f * 10; p.vy += (dy / d) * f * 10; }
+          if (d < R && d > 0.1) { const f = (1 - d / R) ** 2 * 0.09 * m.s * dt; p.vx += (dx / d) * f * 10; p.vy += (dy / d) * f * 10; }
         }
-        p.vx += (p.bx - p.vx) * 0.05; p.vy += (p.by - p.vy) * 0.05;
-        p.x += p.vx; p.y += p.vy;
+        p.vx += (p.bx - p.vx) * ease(0.05); p.vy += (p.by - p.vy) * ease(0.05);
+        p.x += p.vx * dt; p.y += p.vy * dt;
         if (p.x < 0 || p.x > w) { p.vx *= -1; p.bx *= -1; p.x = Math.min(w, Math.max(0, p.x)); }
         if (p.y < 0 || p.y > h) { p.vy *= -1; p.by *= -1; p.y = Math.min(h, Math.max(0, p.y)); }
       }
@@ -76,33 +78,46 @@ export default function NetworkField({ variant = "hero" }: { variant?: "hero" | 
       }
     };
 
+    const spawn = (i: number): P => {
+      const a = Math.random() * Math.PI * 2, sp = 0.12 + Math.random() * 0.25, hub = i % 9 === 0;
+      const bx = Math.cos(a) * sp, by = Math.sin(a) * sp;
+      return { x: Math.random() * w, y: Math.random() * h, vx: bx, vy: by, bx, by, r: hub ? 3.2 : 1.4 + Math.random() * 1.4, hub };
+    };
+
     const build = () => {
       const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const sx = w ? rect.width / w : 1, sy = h ? rect.height / h : 1;
       w = rect.width; h = rect.height;
-      if (!w || !h) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const n = Math.max(16, Math.min(140, Math.round((w * h) / (variant === "section" ? 45000 : variant === "banner" ? 16000 : 22000))));
       link = Math.max(110, Math.min(190, Math.sqrt((w * h) / n) * 1.15));
-      pts = Array.from({ length: n }, (_, i) => {
-        const a = Math.random() * Math.PI * 2, sp = 0.12 + Math.random() * 0.25, hub = i % 9 === 0;
-        const bx = Math.cos(a) * sp, by = Math.sin(a) * sp;
-        return { x: Math.random() * w, y: Math.random() * h, vx: bx, vy: by, bx, by, r: hub ? 3.2 : 1.4 + Math.random() * 1.4, hub };
-      });
-      if (reduce) draw();
+      for (const p of pts) { p.x *= sx; p.y *= sy; }
+      pts.length = Math.min(pts.length, n);
+      while (pts.length < n) pts.push(spawn(pts.length));
+      draw(0);
     };
 
     const onMove = (e: PointerEvent) => { m.cx = e.clientX; m.cy = e.clientY; };
     const onLeave = () => { m.cx = -1e4; m.cy = -1e4; };
-    const loop = () => { if (visible) draw(); raf = requestAnimationFrame(loop); };
+    const loop = (now: number) => {
+      draw(last ? Math.min((now - last) / FRAME, 3) : 1);
+      last = now;
+      raf = requestAnimationFrame(loop);
+    };
+    const stop = () => { cancelAnimationFrame(raf); raf = 0; last = 0; };
     build();
     const ro = new ResizeObserver(build); ro.observe(canvas);
-    const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; }); io.observe(canvas);
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) stop();
+      else if (!raf && !reduce) raf = requestAnimationFrame(loop);
+    });
+    io.observe(canvas);
     if (!reduce) {
       window.addEventListener("pointermove", onMove, { passive: true });
       document.documentElement.addEventListener("mouseleave", onLeave);
-      raf = requestAnimationFrame(loop);
     }
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); io.disconnect();

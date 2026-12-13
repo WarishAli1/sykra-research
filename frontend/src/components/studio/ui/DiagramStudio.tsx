@@ -1009,8 +1009,7 @@ function DiagramStudioInner({ sessionId, initialDocument, onChange, paletteOpen:
       <header className="studio-header">
         <div className="studio-header-row">
           <div className="flex items-center gap-2">
-            <Workflow className="h-5 w-5 text-accent" />
-            <span className="text-base font-semibold text-ink">Diagram Studio</span>
+            <span className="text-base font-semibold text-ink">Sykra Studio</span>
           </div>
           <div className="flex items-center gap-1">
             <button onClick={() => setTab("canvas")} className={`studio-tab ${tab === "canvas" ? "active" : ""}`}>Canvas</button>
